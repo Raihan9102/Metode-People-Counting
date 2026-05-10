@@ -7,7 +7,7 @@ from db_handler import FirebaseHandler
 from firebase_admin import db
 
 # ---------- CONFIG ----------
-MODEL_PATH = "yolov8n.pt"
+MODEL_PATH = YOLO("C:/Users/raiha/VSCODE/runs/detect/exp_B_baseline12/weights/best.pt")
 SOURCE = 0
 TRACKER_CFG = "bytetrack.yaml"
 CONF_THRES = 0.4
@@ -28,6 +28,7 @@ prev_centroid_y = {}
 inside_ids = set()
 in_count = 0
 out_count = 0
+prev_frame_time = time.time()
 
 
 def handle_reset(event):
@@ -46,7 +47,7 @@ def handle_reset(event):
 db.reference('live_status/orang_masuk').listen(handle_reset)
 
 
-def save_capture(frame, action, id_obj, in_count, out_count, inside_count, detected_count, filename):
+def save_capture(frame, action, id_obj, in_count, out_count, inside_count, detected_count, fps, filename):
     """
     Simpan gambar capture.
     Return True jika file benar-benar berhasil tersimpan.
@@ -68,6 +69,9 @@ def save_capture(frame, action, id_obj, in_count, out_count, inside_count, detec
     cv2.putText(overlay, f"Inside: {inside_count}", (10, 200),
                 cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 200, 255), 3)
 
+    cv2.putText(overlay, f"FPS: {fps:.2f}", (10, 240),
+                cv2.FONT_HERSHEY_SIMPLEX, 1, (255, 255, 0), 3)
+
     file_path = os.path.join(SAVE_DIR, filename)
     success = cv2.imwrite(file_path, overlay)
 
@@ -86,7 +90,7 @@ def save_capture(frame, action, id_obj, in_count, out_count, inside_count, detec
     return False
 
 
-def draw_overlay(frame, in_count, out_count, detected_count, line_y):
+def draw_overlay(frame, in_count, out_count, detected_count, line_y, fps):
     h, w = frame.shape[:2]
     cv2.line(frame, (0, line_y), (w, line_y), (255, 0, 0), 2)
 
@@ -102,6 +106,9 @@ def draw_overlay(frame, in_count, out_count, detected_count, line_y):
     cv2.putText(frame, f"Inside: {len(inside_ids)}", (10, 120),
                 cv2.FONT_HERSHEY_SIMPLEX, 0.85, (0, 200, 255), 2)
 
+    cv2.putText(frame, f"FPS: {fps:.2f}", (10, 150),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.85, (255, 255, 0), 2)
+
     return frame
 
 
@@ -113,6 +120,10 @@ for result in model.track(
     conf=CONF_THRES
 ):
     frame = result.orig_img.copy()
+    current_time = time.time()
+    fps = 1 / (current_time - prev_frame_time) if (current_time - prev_frame_time) > 0 else 0
+    prev_frame_time = current_time
+
     h, w = frame.shape[:2]
     frame_area = h * w
 
@@ -169,7 +180,7 @@ for result in model.track(
                 # 1) simpan capture dulu
                 saved = save_capture(
                     frame, "IN", id_obj,
-                    in_count, out_count, len(inside_ids), detected_count, image_name
+                    in_count, out_count, len(inside_ids), detected_count, fps, image_name
                 )
 
                 # 2) baru update Firebase kalau file benar-benar sudah ada
@@ -194,7 +205,7 @@ for result in model.track(
                 # 1) simpan capture dulu
                 saved = save_capture(
                     frame, "OUT", id_obj,
-                    in_count, out_count, len(inside_ids), detected_count, image_name
+                    in_count, out_count, len(inside_ids), detected_count, fps, image_name
                 )
 
                 # 2) baru update Firebase kalau file benar-benar sudah ada
@@ -210,7 +221,7 @@ for result in model.track(
 
             prev_centroid_y[id_obj] = cy
 
-    draw_overlay(frame, in_count, out_count, detected_count, LINE_Y)
+    draw_overlay(frame, in_count, out_count, detected_count, LINE_Y, fps)
 
     cv2.imshow("YOLOv8 + ByteTrack People Counter", frame)
 
